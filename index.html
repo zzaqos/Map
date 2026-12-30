@@ -14,7 +14,8 @@ header{grid-column:1/-1;padding:10px 16px;border-bottom:6px solid;border-image:r
 h1{margin:0;font-size:1.5rem}
 aside{overflow:auto;padding:12px}
 #map{min-height:0}
-select,button{font:inherit;padding:6px;color:var(--ink);background:#fff;border:1px solid var(--line)}
+input{width:100%}
+select,button,input{font:inherit;padding:6px;color:var(--ink);background:#fff;border:1px solid var(--line)}
 ol{padding:0;list-style:none}
 li button{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;cursor:pointer}
 @media(max-width:700px){body{grid-template:auto 55vh 1fr/1fr}#map{grid-row:2}}
@@ -25,6 +26,8 @@ li button{display:flex;justify-content:space-between;gap:8px;width:100%;text-ali
 <aside>
 <label>At least <select id="min"><option value="0">any height</option><option value="50" selected>50 m</option><option value="100">100 m</option><option value="200">200 m</option></select></label>
 <button id="go">Search this area</button>
+<p><label>Only show (keywords, comma separated)<br><input id="allow" placeholder="mast, lighthouse"></label></p>
+<p><label>Hide (keywords, comma separated)<br><input id="block" placeholder="wind turbine"></label></p>
 <p id="status" role="status">Zoom to an area, then search.</p>
 <ol id="list"></ol>
 </aside>
@@ -47,11 +50,17 @@ function metres(t) {
 const kind = t => t['generator:source'] === 'wind' ? 'Wind turbine'
   : (t.man_made || 'building').replace(/_/g, ' ');
 
+const words = id => $(id).value.toLowerCase().split(',').map(w => w.trim()).filter(Boolean);
+function passes(s) {
+  const has = w => s.text.includes(w), allow = words('allow');
+  return (!allow.length || allow.some(has)) && !words('block').some(has);
+}
+
 function show() {
   layer.clearLayers();
   $('list').replaceChildren();
   const min = +$('min').value;
-  const rows = found.filter(s => min === 0 || s.h >= min).sort((a, b) => (b.h || 0) - (a.h || 0));
+  const rows = found.filter(s => (min === 0 || s.h >= min) && passes(s)).sort((a, b) => (b.h || 0) - (a.h || 0));
   rows.forEach((s, i) => {
     const size = s.h ? Math.round(s.h) + ' m' : 'height unknown';
     const pop = document.createElement('div');
@@ -71,7 +80,7 @@ function show() {
       li.append(b); $('list').append(li);
     }
   });
-  $('status').textContent = rows.length ? `${rows.length} structures found.` : 'Nothing that tall is mapped here. Try a lower height or another area.';
+  $('status').textContent = rows.length ? `${rows.length} structures found.` : 'Nothing matches here. Try a lower height, fewer keywords or another area.';
 }
 
 async function search() {
@@ -94,7 +103,8 @@ async function search() {
       id: `${e.type}/${e.id}`,
       at: [e.lat ?? e.center.lat, e.lon ?? e.center.lon],
       h: metres(e.tags),
-      name: e.tags.name || kind(e.tags)
+      name: e.tags.name || kind(e.tags),
+      text: [kind(e.tags), ...Object.values(e.tags)].join(' ').toLowerCase()
     }));
     show();
   } catch (err) {
@@ -104,6 +114,13 @@ async function search() {
 }
 $('go').onclick = search;
 $('min').onchange = show;
+for (const id of ['allow', 'block']) {
+  try { $(id).value = localStorage.getItem('skyline-' + id) || ''; } catch {}
+  $(id).oninput = () => {
+    try { localStorage.setItem('skyline-' + id, $(id).value); } catch {}
+    if (found.length) show();
+  };
+}
 </script>
 </body>
 </html>
