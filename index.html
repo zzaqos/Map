@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skyline Finder: tall structures near you</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600&display=swap">
+<style>
+:root{--ink:#14263d;--paper:#f3f6f8;--red:#c8202f;--line:#c5d0da}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template:auto 1fr/320px 1fr;font:16px 'Barlow Semi Condensed',sans-serif;color:var(--ink);background:var(--paper)}
+header{grid-column:1/-1;padding:10px 16px;border-bottom:6px solid;border-image:repeating-linear-gradient(90deg,var(--red) 0 40px,#fff 40px 80px) 6}
+h1{margin:0;font-size:1.5rem}
+aside{overflow:auto;padding:12px}
+#map{min-height:0}
+select,button{font:inherit;padding:6px;color:var(--ink);background:#fff;border:1px solid var(--line)}
+ol{padding:0;list-style:none}
+li button{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;cursor:pointer}
+@media(max-width:700px){body{grid-template:auto 55vh 1fr/1fr}#map{grid-row:2}}
+</style>
+</head>
+<body>
+<header><h1>Skyline Finder</h1></header>
+<aside>
+<label>At least <select id="min"><option value="0">any height</option><option value="50" selected>50 m</option><option value="100">100 m</option><option value="200">200 m</option></select></label>
+<button id="go">Search this area</button>
+<p id="status" role="status">Zoom to an area, then search.</p>
+<ol id="list"></ol>
+</aside>
+<main id="map"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const map = L.map('map').setView([51.9, -8.47], 10);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+let found = [];
+
+function metres(t) {
+  const s = t.height || '';
+  const n = parseFloat(s);
+  if (!n) return null;
+  return /ft|'/.test(s) ? n * 0.3048 : n;
+}
+const kind = t => t['generator:source'] === 'wind' ? 'Wind turbine'
+  : (t.man_made || 'building').replace(/_/g, ' ');
+
+function show() {
+  layer.clearLayers();
+  $('list').replaceChildren();
+  const min = +$('min').value;
+  const rows = found.filter(s => min === 0 || s.h >= min).sort((a, b) => (b.h || 0) - (a.h || 0));
+  rows.forEach((s, i) => {
+    const size = s.h ? Math.round(s.h) + ' m' : 'height unknown';
+    const pop = document.createElement('div');
+    pop.textContent = `${s.name} (${size}) `;
+    const a = document.createElement('a');
+    a.href = `https://www.openstreetmap.org/${s.id}`;
+    a.target = '_blank';
+    a.textContent = 'View or fix on OpenStreetMap';
+    pop.append(a);
+    const m = L.circleMarker(s.at, {radius: 6, color: '#c8202f', fillOpacity: .7}).bindPopup(pop).addTo(layer);
+    if (i < 100) {
+      const li = document.createElement('li'), b = document.createElement('button');
+      const n = document.createElement('span'), h = document.createElement('strong');
+      n.textContent = s.name; h.textContent = size;
+      b.append(n, h);
+      b.onclick = () => { map.setView(s.at, 15); m.openPopup(); };
+      li.append(b); $('list').append(li);
+    }
+  });
+  $('status').textContent = rows.length ? `${rows.length} structures found.` : 'Nothing that tall is mapped here. Try a lower height or another area.';
+}
+
+async function search() {
+  if (map.getZoom() < 9) { $('status').textContent = 'Zoom in further, then search.'; return; }
+  const b = map.getBounds();
+  const box = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].join(',');
+  const q = `[out:json][timeout:25][bbox:${box}];(
+    nwr["man_made"~"^(mast|tower|chimney|communications_tower|lighthouse)$"];
+    nwr["generator:source"="wind"];
+    nwr["building"]["height"~"^[1-9][0-9]{2}"];
+  );out center tags;`;
+  $('go').disabled = true;
+  $('status').textContent = 'Searching…';
+  try {
+    const r = await fetch('https://overpass-api.de/api/interpreter', {method: 'POST', body: new URLSearchParams({data: q})});
+    if (!r.ok) throw new Error(r.status);
+    const json = await r.json();
+    if (json.remark) throw new Error(json.remark);
+    found = json.elements.map(e => ({
+      id: `${e.type}/${e.id}`,
+      at: [e.lat ?? e.center.lat, e.lon ?? e.center.lon],
+      h: metres(e.tags),
+      name: e.tags.name || kind(e.tags)
+    }));
+    show();
+  } catch (err) {
+    $('status').textContent = 'The data server is busy or unreachable. Wait a minute, or zoom in and search again.';
+  }
+  $('go').disabled = false;
+}
+$('go').onclick = search;
+$('min').onchange = show;
+</script>
+</body>
+</html>
